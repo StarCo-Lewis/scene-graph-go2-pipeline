@@ -1,0 +1,38 @@
+--- a/posnav/bridge/tcp_bridge.py
++++ b/posnav/bridge/tcp_bridge.py
+@@ -46,7 +46,8 @@
+ 
+     def status(self):
+         with self.lock:
+-            return {"protocol": PROTOCOL, "type": "status", "action_name": "/nav/navigate_to",
++            return {**({"livebev": self.driver.localization.snapshot()} if hasattr(self.driver, "localization") else {}),
++                    "protocol": PROTOCOL, "type": "status", "action_name": "/nav/navigate_to",
+                     "ros_domain_id": 0, "coordinate_frame": self.frame,
+                     "motion_enabled": self.allow_motion, "action_available": self.driver.ready(),
+                     "busy": self.active is not None, "active_request_id": self.active["id"] if self.active else None,
+@@ -288,6 +289,15 @@
+                 kind = packet.get("type")
+                 if kind == "status":
+                     self.send_packet(core.status())
++                elif kind == "livebev_initialize":
++                    try:
++                        with core.lock:
++                            if core.active or not hasattr(core.driver, "localization"):
++                                raise ValueError("Navigation busy or localization unavailable")
++                            core.driver.localization.initialize(packet.get("pose"), packet.get("coordinate_frame"))
++                        self.send_packet(core.status())
++                    except (ValueError, RuntimeError) as exc:
++                        self.send_packet({**core.status(), "livebev_init_error": str(exc)})
+                 elif kind == "navigate":
+                     try:
+                         core.navigate(self.owner, packet, self.send_packet)
+@@ -326,6 +336,9 @@
+         raise ValueError("The reviewed field node uses ROS_DOMAIN_ID=0; configure it explicitly")
+     journal = Journal(args.runtime_dir)
+     driver = RosDriver()  # Import failure is fatal; never fabricate a sandbox success.
++    if args.scene_frame == "d3_619_slam_world_x_forward_y_left_z_up_m":
++        from livebev_pose import attach
++        driver.localization = attach(driver.node, args.scene_frame)
+     core = BridgeCore(driver, args.scene_frame, args.allow_motion, journal)
+     try:
+         driver.observe_paths(core.visualization)

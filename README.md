@@ -1,5 +1,10 @@
 # 场景图任务规划与 GO2 导航联调工程
 
+## November 27 field client
+
+The [619 G1 field report and quick start](docs/field_619_20261127/README.md) cover the room-recursive V4 client, LiveBEV localization and one operator-approved navigation run. The sections below describe the earlier GO2 release.
+
+
 源码交付版本：**2026-11-01-u87-semantics-source-v1**。这是维护者当前源码的独立交付快照，尚未由本包创建 git commit、推送 GitHub 或部署现场。此包未包含导航组 CAPO/控制器的完整实现、ROS 安装、模型权重、真实场景图或现场日志。未在另一台机器人上重新验证部署。
 
 本次更新：保留 U87 的 graph、edges、metadata 三 SHA 绑定，并保留当前语义审计扩展；新增终态提示 v2、批量采集的逐条 JSON 留档与 usable_as_plan 独立判定。最新 12 条外部 qwen3.8-flash 小批已有实际结果：8 条完整符号计划符合该批参考，4 条合理停止且保存不完整 JSON；该小样不代表通用正确率或真机通过。详见 [本次版本及RC对照](docs/版本更新_20261101.md) 和 [metadata 补丁与符号小批验证](docs/metadata补丁与符号小批验证.md)。后者是历史说明，当前进度以本次版本文件为准。

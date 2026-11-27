@@ -11,6 +11,8 @@ from .._legacy import ROOT
 from ..execution.navigation_contract import read, sha
 
 DEFAULT_SCENE = ROOT / "outputs/real_scene_runs/d3_619_graph_20261022_094742_334872/scene"
+if not DEFAULT_SCENE.is_dir():
+    DEFAULT_SCENE = ROOT / "examples/synthetic_scene"
 QUEUE = ROOT / "outputs/field_console_queue"
 
 
@@ -112,6 +114,8 @@ def worker_status():
 
 
 def submit(folder):
+    if (folder / "v4_job.json").exists():
+        raise ValueError("V4 tasks cannot enter the legacy planning queue")
     if (folder / "api_launch.json").exists() or (folder / "planning_owner.lock").exists():
         raise ValueError("This planning run is already reserved; do not submit it again")
     if worker_status() is None:

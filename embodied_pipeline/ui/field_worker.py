@@ -71,6 +71,8 @@ def main(argv=None):
                 result = {"status": "planning_worker_failed", "robot_executed": False}
                 try:
                     folder = validate_job(read(claimed))
+                    if (folder / "v4_job.json").exists():
+                        raise ValueError("V4 tasks require the node loop, not the legacy worker")
                     from .api_planner import claim_folder
                     claim_folder(folder)
                     command = [sys.executable, "-B", "-m", "embodied_pipeline", "real-scene-plan",

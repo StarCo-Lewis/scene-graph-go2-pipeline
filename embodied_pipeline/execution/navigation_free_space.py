@@ -67,9 +67,14 @@ def candidates(node,start,clearance_m):
     d=clearance_value(clearance_m);s=pose(start,'current_start')
     # Preserve the existing ambiguity rejection for a start inside a solid object.
     first=bbox_approach(node,start,d)
+    result=[first, *ring_candidates(node, d)]
+    result.sort(key=lambda p: (p['x']-s['x'])**2+(p['y']-s['y'])**2)
+    return result
+
+
+def ring_candidates(node, d):
     low,high=bounds(node);cx,cy=node['bbox_center'][:2]
     hx,hy=(high[0]-low[0])/2,(high[1]-low[1])/2
-    result=[first]
     for i in range(144):
         angle=i*2*math.pi/144;ux,uy=math.cos(angle),math.sin(angle)
         left,right=0.,math.hypot(hx,hy)+d+1e-8
@@ -78,13 +83,20 @@ def candidates(node,start,clearance_m):
             if math.hypot(max(abs(r*ux)-hx,0),max(abs(r*uy)-hy,0))<d:left=r
             else:right=r
         x,y=cx+right*ux,cy+right*uy
-        result.append({'x':x,'y':y,'yaw':math.atan2(cy-y,cx-x)})
-    result.sort(key=lambda p: (p['x']-s['x'])**2+(p['y']-s['y'])**2)
-    return result
+        yield {'x':x,'y':y,'yaw':math.atan2(cy-y,cx-x)}
 
 
 def free_approach(node,start,clearance_m,grid):
-    tested=candidates(node,start,clearance_m)
+    return first_free(node, candidates(node,start,clearance_m), clearance_m, grid)
+
+
+def preview_approach(node, clearance_m, grid):
+    """Static stand-point preview before the operator supplies a start pose."""
+    return first_free(node, list(ring_candidates(node, clearance_value(clearance_m))),
+                      clearance_m, grid)
+
+
+def first_free(node, tested, clearance_m, grid):
     for candidate in tested:
         if point_check(grid,candidate)['free']:
             validate_clearance(node,candidate,clearance_m)

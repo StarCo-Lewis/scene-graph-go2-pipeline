@@ -88,6 +88,7 @@ class Ros2NavigationClient:
         self.closed = threading.Event()
         self.owner = uuid.uuid4().hex
         self.frame = None
+        self.action_goal_uuid = None
 
     def connect(self, frame, timeout=8., start_monitor=True):
         if self.closed.is_set() or self.core or self.driver:
@@ -134,9 +135,31 @@ class Ros2NavigationClient:
         if self.core and not self.closed.is_set():
             self.core.touch(self.owner)
 
+    def native_goal_uuid(self):
+        """Native ROS2 Action goal UUID, only known after acceptance; else None."""
+        try:
+            handle = (self.core.active or {}).get("handle")
+            raw = bytes(bytearray(handle.goal_id.uuid))
+            return str(uuid.UUID(bytes=raw)) if len(raw) == 16 else None
+        except Exception:
+            return None
+
     def on_event(self, row):
-        if row.get("type") in ("result", "goal_rejected"):
+        from .tcp_client import terminal_identity_problem
+        problem = terminal_identity_problem(row, self.active, self.frame)
+        if problem:
+            self.callback({"type": "ignored_terminal", "request_id": self.active,
+                           "transport": self.transport,
+                           "data": {"reason": problem, "received": row}})
+            return
+        if row.get("type") == "goal_accepted":
+            # Emitted under the core lock right after the handle is stored.
+            self.action_goal_uuid = self.native_goal_uuid()
+        if self.action_goal_uuid and row.get("request_id") == self.active:
+            row = {**row, "ros_action_goal_uuid": self.action_goal_uuid}
+        if row.get("type") in ("result", "goal_rejected", "dispatch_rejected"):
             self.active = None
+            self.action_goal_uuid = None
         self.callback({**row, "transport": self.transport})
 
     def navigate(self, request, request_id=None):
@@ -149,6 +172,7 @@ class Ros2NavigationClient:
         if packet["coordinate_frame"] != self.frame or not self.driver.ready():
             raise ValueError("ROS2 Action 不可用或所选场景已变化。")
         self.active = packet["request_id"]
+        self.action_goal_uuid = None
         try:
             self.core.navigate(self.owner, packet, self.on_event)
         except Exception:

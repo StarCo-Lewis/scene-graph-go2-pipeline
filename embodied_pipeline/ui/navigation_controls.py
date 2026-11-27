@@ -11,10 +11,12 @@ import uuid
 
 from .._legacy import ROOT
 from ..execution.navigation_contract import CONFIRMATIONS, prepare, read, sha, navigation_steps, selected_navigation
+from ..execution.navigation_contract import dispatch_envelope
 from ..execution.navigation_session import NavigationSession
 from ..execution.navigation_outcome import outcome
 from ..execution.tcp_protocol import PROTOCOL, FIELD_LIMITS, clean
-from ..execution.tcp_client import NavigationClient
+from ..execution.tcp_client import NavigationClient, terminal_identity_problem
+from ..execution import field_pending
 from ..execution.navigation_points import bbox_approach, validate_clearance, clearance_value, BBOX_CLEARANCE_M, is_ground_region, bbox_distance
 from ..execution.navigation_free_space import scene_grid, free_approach, validate_endpoint
 from .field_backend import feedback_pose
@@ -25,15 +27,19 @@ PENDING = ROOT / "outputs/field_control_state/pending_client.json"
 def build_config(plan_path, reviewed_hash, scene, start, goal, confirmations, step_index=0, clearance_m=BBOX_CLEARANCE_M):
     if sha(plan_path) != reviewed_hash:
         raise ValueError("工程 JSON 在审阅后发生变化，请重新加载检查。")
-    envelope = read(plan_path)
-    summary_path = Path(plan_path).with_name("planning_summary.json")
-    summary = read(summary_path)
-    if (summary.get("status") != "planning_json_generated_not_executed"
-            or summary.get("input_files_unchanged") is not True):
-        raise ValueError("规划尚未完整通过或输入完整性未确认，不能发送导航。")
-    if (envelope.get("task_output_check", {}).get("passed") is not True or
-            envelope.get("static_review_status") != "conditionally_valid_symbolic_plan"):
-        raise ValueError("工程计划检查未通过，不能发送导航。")
+    envelope = dispatch_envelope(plan_path)
+    if envelope.get("execution") == "field_manual":
+        if sha(scene["folder"] / "scene_metadata.json") != scene.get("metadata_hash"):
+            raise ValueError("Scene metadata changed; reload before a fresh field task")
+    if envelope.get("execution") != "field_manual":
+        summary_path = Path(plan_path).with_name("planning_summary.json")
+        summary = read(summary_path)
+        if (summary.get("status") != "planning_json_generated_not_executed"
+                or summary.get("input_files_unchanged") is not True):
+            raise ValueError("规划尚未完整通过或输入完整性未确认，不能发送导航。")
+        if (envelope.get("task_output_check", {}).get("passed") is not True or
+                envelope.get("static_review_status") != "conditionally_valid_symbolic_plan"):
+            raise ValueError("工程计划检查未通过，不能发送导航。")
     step = selected_navigation(envelope, step_index)
     target = step["arguments"]["target"]["element_id"]
     node = next((n for n in scene["nodes"] if n["id"] == target), None)
@@ -203,6 +209,9 @@ class NavigationPanel(ttk.Frame):
             raise ValueError("已有活动任务；不能更换连接。")
         if self.client and not self.client.closed.is_set():
             raise ValueError("已有控制连接，请先断开再重新连接。")
+        numeric = getattr(self.console, "g1_panel", None)
+        if numeric is not None and (numeric.ctl.connected() or numeric.ctl.trip is not None):
+            raise ValueError("619 G1 数值目标页已有连接或在途请求；先在该页断开，避免两路同时控制。")
         mode = self.transport_mode.get()
         if mode not in ("TCP 网桥", "ROS2 直连"):
             raise ValueError("未知控制方式；不自动降级。")
@@ -247,6 +256,11 @@ class NavigationPanel(ttk.Frame):
         if self.queue_running:
             config["authorized_navigation_queue"] = self.queue_route
         config["transport"] = getattr(self.client, "transport", PROTOCOL)
+        manual = getattr(c.api, "manual_node", None)
+        if manual:
+            config["v4_manual_context"] = {
+                "command_id": manual["command_id"], "session_id": c.session.name,
+                "connection_id": self.connection_id}
         return config
 
     def preview(self):
@@ -391,7 +405,11 @@ class NavigationPanel(ttk.Frame):
         except (ValueError, KeyError, OSError, TypeError) as exc:
             self.mapping_note.set("未自动填写，请核对起点/计划：" + str(exc))
 
-    def dispatch(self, queue_authorized=False):
+    def dispatch(self, queue_authorized=False, v4_authorized=False):
+        api = getattr(self.console, "api", None)
+        manual = bool(api and getattr(api, "manual_node", None))
+        if manual and queue_authorized:
+            raise ValueError("V4 只允许当前节点逐次人工确认，禁止整队发送。")
         if self.queue_running:
             if not queue_authorized:
                 raise ValueError("队列已启动；不能同时手动发送另一段。")
@@ -404,7 +422,7 @@ class NavigationPanel(ttk.Frame):
             raise ValueError("没有有效的整队授权。")
         if self.sequence_complete:
             raise ValueError("当前工程计划已完成，请加载下一份计划；不会重复发送最后一段。")
-        if hasattr(self.console, "api") and self.console.api.busy:
+        if api and api.busy and not manual:
             raise ValueError("API 规划尚未结束，不能发送导航。")
         if self.uncertain or PENDING.exists():
             raise ValueError("存在尚未核对的执行状态，禁止重发。先现场确认机器人停止。")
@@ -419,8 +437,17 @@ class NavigationPanel(ttk.Frame):
         if status.get("coordinate_frame") != request["coordinate_frame"] or status.get("busy") or not status.get("motion_enabled") or not status.get("action_available"):
             raise ValueError("控制接口未就绪、正忙或场景系不一致。")
         text = f"将驱动真实机器人，仅发送本段。\n第 {self.step_index+1}/{config['navigation_step_count']} 段，目标 ID {request['target_element_id']}\n场景系起点 {config['start_pose']}\n场景系终点 {config['approach_pose']}\n后续沿用场景坐标系，不归零。参数保持现场值。\n确认现场净空、对齐正确且遥控器在手？"
-        if not queue_authorized and not messagebox.askyesno("真实运动确认", text):
+        if not queue_authorized and not v4_authorized and not messagebox.askyesno("真实运动确认", text):
+            if manual:
+                api.abandon_node()
             return
+        if manual:
+            if not v4_authorized:
+                api.approve_node(config)
+                return
+            api.claim_node_send(config)
+        elif v4_authorized:
+            raise ValueError("No current V4 node")
         self.run_dir = ROOT / "outputs/real_scene_runs" / ("tcp_navigation_" + datetime.now().strftime("%Y%m%d_%H%M%S_") + uuid.uuid4().hex[:8])
         self.run_dir.mkdir(parents=True, exist_ok=False)
         for name, data in (("dispatch_config.json", config), ("navigation_request.json", request)):
@@ -428,21 +455,30 @@ class NavigationPanel(ttk.Frame):
         PENDING.parent.mkdir(parents=True, exist_ok=True)
         self.current_request_id = str(uuid.uuid4())
         with PENDING.open("x", encoding="utf-8") as stream:
-            json.dump({"request_id": self.current_request_id, "run_dir": str(self.run_dir), "source_action_id": request["source_action_id"], "status": "send_reserved_result_unknown"}, stream)
+            json.dump({"request_id": self.current_request_id, "run_dir": str(self.run_dir), "source_action_id": request["source_action_id"], "status": "send_reserved_result_unknown",
+                       "owner": field_pending.LEGACY_OWNER}, stream)
         self.request, self.active, self.uncertain = request, True, True
         self.dispatch_scene_key = self.scene_key()
         self.navigation_session.sent(config["start_pose"], self.dispatch_scene_key)
         self.console.tail = None
         self.last_pose_time = None
         self.record({"type": "dispatch_reserved", "data": request})
+        if manual:
+            api.node_sent(self.current_request_id)
         try:
             request_id = self.client.navigate(request, request_id=self.current_request_id)
             self.state.set("已发送一次导航，等待 ROS 接收/结果；请求 " + str(request_id))
         except Exception as exc:
             self.state.set("发送状态未知，请现场检查；不会重试：" + str(exc))
+            if manual:
+                api.node_feedback({"type": "execution_state_unknown",
+                                   "request_id": self.current_request_id,
+                                   "data": {"error": str(exc)}})
             raise
 
     def cancel(self):
+        if getattr(self.console.api, "manual_node", None):
+            self.console.api.abandon_node()
         self.stop_queue("后续队列已停止；当前段取消仍需等待服务端终态。")
         if self.client:
             try:
@@ -468,6 +504,8 @@ class NavigationPanel(ttk.Frame):
         self.segment_state.set(reason)
 
     def start_queue(self, route):
+        if getattr(self.console.api, "manual_node", None):
+            raise ValueError("V4 nodes cannot enter the legacy batch queue")
         if self.queue_running or self.active or self.uncertain or PENDING.exists():
             raise ValueError("已有队列、活动目标或未决状态。")
         if not self.client or self.client.closed.is_set() or not self.hardware.get():
@@ -530,9 +568,13 @@ class NavigationPanel(ttk.Frame):
         if self.client and not self.client.closed.is_set() and (self.client.active or (self.client.status or {}).get("busy")):
             messagebox.showerror("不能解除", "网桥仍报告任务活动或状态未决。先处理现场停止与终态。")
             return
+        held = field_pending.read_pending(PENDING)
+        if held is not None and held.get("owner") != field_pending.LEGACY_OWNER:
+            messagebox.showerror("不能解除", "在途/未核对动作属于另一页面：" + field_pending.describe(held)
+                                 + "。请在该页面现场核对后解除。")
+            return
         if messagebox.askyesno("人工确认，不是停止命令", "你是否已现场确认机器人停止、核对服务端状态，并准备重新测量实际起点？此操作只解除本地阻止，不停止狗，也不清除狗端锁。"):
-            if PENDING.exists():
-                PENDING.rename(PENDING.with_name("operator_cleared_" + uuid.uuid4().hex + ".json"))
+            field_pending.archive_pending(PENDING, field_pending.LEGACY_OWNER)
             self.uncertain, self.active = False, False
             self.reset_confirmations()
             self.navigation_session.invalidate_pose()
@@ -651,7 +693,22 @@ class NavigationPanel(ttk.Frame):
                 kind, data = row.get("type"), row.get("data", {})
                 if kind not in ("hello", "status", "connect_failed", "connection_lost") and row.get("request_id") != self.current_request_id:
                     continue
+                problem = terminal_identity_problem(
+                    row, self.current_request_id,
+                    self.request.get("coordinate_frame") if self.request else None)
+                if problem:
+                    self.record({"type": "ignored_terminal", "data": {
+                        "reason": problem, "received": row}})
+                    continue
                 self.record(row)
+                if (getattr(self.console.api, "manual_node", None)
+                        and kind in ("result", "goal_rejected", "dispatch_rejected",
+                                     "execution_state_unknown", "connection_lost")):
+                    if (kind in ("connection_lost", "execution_state_unknown",
+                                 "goal_rejected", "dispatch_rejected") or
+                            (self.request and row.get("coordinate_frame")
+                             == self.request["coordinate_frame"])):
+                        self.console.api.node_feedback(row)
                 if kind == "goal_accepted" or (kind in ("connection_lost","execution_state_unknown") and self.active):
                     self.show_outcome(row)
                 if kind == "hello" or (kind == "status" and self.request is None):
@@ -670,8 +727,11 @@ class NavigationPanel(ttk.Frame):
                     self.console.trace_status.set(f"导航实时反馈：{data.get('stage')} · 剩余 {data.get('remaining_dist')} m（里程计估计，不是独立真值）")
                 elif kind in ("result", "goal_rejected", "dispatch_rejected"):
                     self.active, self.uncertain = False, False
-                    PENDING.unlink(missing_ok=True)
+                    # Only our own reservation for this request; never another page's.
+                    field_pending.release_pending(PENDING, self.current_request_id)
                     self.finish_segment(row)
+                    if getattr(self.console.api, "manual_node", None):
+                        self.segment_state.set("V4 当前节点收到终态；等待独立观察/验证，尚未推进任务。")
                     if kind == "result":
                         result = data.get("result", {})
                         self.state.set(f"服务端终态：success={result.get('success')} reason={result.get('reason')}；不会重试，请核对实际停止与位置。")
@@ -697,7 +757,8 @@ class NavigationPanel(ttk.Frame):
             self.continue_queue()
             self.maybe_auto_map()
             online = self.client is not None and not self.client.closed.is_set() and self.client.status is not None
-            planning_busy = hasattr(self.console, "api") and self.console.api.busy
+            planning_busy = (hasattr(self.console, "api") and self.console.api.busy
+                             and not getattr(self.console.api, "manual_node", None))
             ready = online and self.console.loaded_plan_path is not None and not self.sequence_complete and not self.queue_running and not self.active and not self.uncertain and not planning_busy
             for button in (self.send_button, self.console.send_button):
                 button.configure(state="normal" if ready else "disabled")

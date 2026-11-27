@@ -1,0 +1,30 @@
+{
+  "date": "2026-11-27",
+  "site": "D3-619",
+  "timezone": "Asia/Shanghai",
+  "case": "one approved navigation goal",
+  "target": "floorboard (ID 119)",
+  "navigation_calls": 1,
+  "goal_accepted": true,
+  "result_time": "2026-11-27T11:53:59.744682+00:00",
+  "ros_goal_status": 4,
+  "success": true,
+  "reason": "arrived",
+  "elapsed_s": 13.83487606048584,
+  "planner_final_status": "stopped",
+  "planner_stop_stage": "verification",
+  "planner_stop_reason": "uncertain",
+  "observation_detail": "ValueError: Operator abandoned node; no retry",
+  "physical_arrival_independently_verified": false,
+  "previous_attempt": {
+    "result": "not_submitted",
+    "submit_invoked": false,
+    "error": "ValueError"
+  },
+  "source_sha256": {
+    "field_ui_20261127_195313_b95c4ec5/v4/nodes/node_001/sent.json": "8e588697d7234d70183565171b183d80ee2358ffd659ef60bf618e26d3437fc5",
+    "field_ui_20261127_195313_b95c4ec5/v4/nodes/node_001/terminal.json": "d3b4293503112428f68ed658dfb72264c645532bc3a026bce14ebc2268d02410",
+    "field_ui_20261127_195313_b95c4ec5/v4_summary.json": "f1b6ebf06ab13c43e65c84ee7a41b037ce7b84885dee5d72d11078a98ee5393d",
+    "field_ui_20261127_194434_6259a618/v4/stop.json": "52d78e289fa49b7960a700b48f120737a6b8b31974825341af537cdf24622bc1"
+  }
+}

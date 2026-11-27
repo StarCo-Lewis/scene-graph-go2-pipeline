@@ -17,7 +17,7 @@ class MultiNavigationPanel(ttk.Frame):
         self.route_start = None
         self.route_note = tk.StringVar(value="规划通过后自动在此列出全部导航段；核对后才启动。")
         self.reviewed = tk.BooleanVar(value=False)
-        ttk.Label(self, text="系统 2：一次规划多目标 → 核对整条队列 → 到达后停留 10 秒 → 下一目标",
+        ttk.Label(self, text="系统 2：V4 顺序目标逐节点确认 ｜ legacy 才使用下方旧队列",
                   font=("Microsoft YaHei UI", 12, "bold")).pack(anchor="w", pady=8)
         ttk.Label(self, text="示例语法：Navigate to A, then navigate to B. 请把 A、B 换成场景中的物体名称或 ID。\n"
                   "首段建立场景对齐；后续用上一段实际终态位姿继续。不会回到原点，不修改运动参数。",
@@ -37,7 +37,7 @@ class MultiNavigationPanel(ttk.Frame):
         self.instruction = tk.Text(self, height=3, wrap="word")
         self.instruction.pack(fill="x", pady=8)
         row = ttk.Frame(self); row.pack(fill="x", pady=5)
-        ttk.Button(row, text="调用 API 生成多目标计划", command=lambda: console.guarded(self.plan)).pack(side="left")
+        ttk.Button(row, text="运行多目标（使用规划页模式）", command=lambda: console.guarded(self.plan)).pack(side="left")
         ttk.Button(row, text="加载已有工程 JSON", command=console.browse_plan).pack(side="left", padx=6)
         ttk.Button(row, text="从当前工程计划生成队列", command=lambda: console.guarded(self.build_route)).pack(side="left")
         ttk.Label(self, textvariable=self.route_note, wraplength=1050, foreground="#185a76").pack(anchor="w")
@@ -80,6 +80,8 @@ class MultiNavigationPanel(ttk.Frame):
 
     def build_route(self):
         c, panel = self.console, self.console.controls
+        if getattr(c, "session", None) and (c.session / "v4_job.json").exists():
+            raise ValueError("V4 的节点和根摘要不能进入旧队列。请逐节点确认。")
         if panel.active or panel.queue_running or c.api.busy or panel.uncertain:
             raise ValueError("请先结束当前规划/导航并核对未决状态。")
         if not c.loaded_plan_path or panel.sequence_complete:
@@ -111,6 +113,8 @@ class MultiNavigationPanel(ttk.Frame):
     def maybe_build_route(self):
         """Populate the review table only; never authorize or dispatch navigation."""
         c, panel = self.console, self.console.controls
+        if getattr(c, "session", None) and (c.session / "v4_job.json").exists():
+            return
         if not c.loaded_plan_path or c.api.busy or panel.active or panel.queue_running or panel.uncertain or panel.sequence_complete:
             return
         start = tuple(panel.start[k].get() for k in ("x", "y", "yaw"))

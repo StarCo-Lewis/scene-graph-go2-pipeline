@@ -27,7 +27,7 @@ def configure_dpi():
 
 
 class Console:
-    def __init__(self, root, scene_path):
+    def __init__(self, root, scene_path, open_g1_619=False):
         self.root, self.scene, self.session, self.tail = root, None, None, None
         self.events = queue.Queue()
         self.plan_seen, self.summary_seen, self.trajectory = None, None, []
@@ -50,6 +50,9 @@ class Console:
         self.embed_model = tk.StringVar(value="/mnt/d/NebulaAI/models/skill_embedding_minilm_v1")
         self.build()
         self.load_scene(scene_path)
+        if open_g1_619:
+            # Only selects the tab: no connection, handshake or send is started.
+            self.tabs.select(self.g1_panel)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(500, self.poll)
 
@@ -73,19 +76,34 @@ class Console:
         tk.Label(r, text="仅导航任务｜发送前须握手、映射导航点并人工确认｜运动参数保持现场值｜关闭窗口不能急停", bg="#fff1d6", fg="#8a4b0f", pady=8).pack(fill="x")
         tk.Label(r, textvariable=self.status, bg=BG, fg=INK, anchor="w", padx=15, pady=7).pack(side="bottom", fill="x")
         tabs = ttk.Notebook(r)
+        self.tabs = tabs
         tabs.pack(fill="both", expand=True, padx=12, pady=10)
         task_tab, settings, logs_tab = (ttk.Frame(tabs, padding=10) for _ in range(3))
         tabs.add(task_tab, text="系统 1 · 逐次任务 / 场景")
         tabs.add(settings, text="连接 / 规划环境 / 反馈")
         from .api_controls import ApiPanel
-        self.api = ApiPanel(tabs, self)
-        tabs.add(self.api, text="API 规划")
+        api_page = ttk.Frame(tabs)
+        api_canvas = tk.Canvas(api_page, highlightthickness=0)
+        api_scroll = ttk.Scrollbar(api_page, orient="vertical", command=api_canvas.yview)
+        api_canvas.configure(yscrollcommand=api_scroll.set)
+        api_scroll.pack(side="right", fill="y")
+        api_canvas.pack(side="left", fill="both", expand=True)
+        self.api = ApiPanel(api_canvas, self)
+        api_window = api_canvas.create_window(0, 0, anchor="nw", window=self.api)
+        self.api.bind("<Configure>", lambda e: api_canvas.configure(
+            scrollregion=api_canvas.bbox("all")))
+        api_canvas.bind("<Configure>", lambda e: api_canvas.itemconfigure(
+            api_window, width=e.width))
+        tabs.add(api_page, text="规划 / V4 执行与观察")
         from .navigation_controls import NavigationPanel
         self.controls = NavigationPanel(tabs, self)
         tabs.add(self.controls, text="导航点映射 / 控制")
         from .multi_navigation import MultiNavigationPanel
         self.multi_navigation = MultiNavigationPanel(tabs, self)
         tabs.add(self.multi_navigation, text="系统 2 · 多目标导航")
+        from .g1_619_panel import G1Panel
+        self.g1_panel = G1Panel(tabs, self)
+        tabs.add(self.g1_panel, text="619 G1 · 单次数值目标")
         from .navigation_view import NavigationView
         self.navigation_view = NavigationView(tabs, self)
         tabs.add(self.navigation_view, text="导航地图 / 轨迹")
@@ -122,13 +140,17 @@ class Console:
         buttons = ttk.Frame(left)
         buttons.pack(fill="x")
         ttk.Button(buttons, text="用所选物体填写示例", command=self.example).pack(side="left")
-        ttk.Button(buttons, text="准备任务 / 生成命令", style="Primary.TButton", command=self.prepare).pack(side="right")
-        ttk.Label(left, text="3 在 API 页配置密钥，然后点击下方调用规划", wraplength=390).pack(anchor="w", pady=(10, 3))
+        ttk.Button(buttons, text="运行 V4 / 准备旧任务", style="Primary.TButton", command=self.prepare).pack(side="right")
+        ttk.Label(left, text="3 规划/执行页选择模式：默认 V4 本地试跑；先声明范围",
+                  wraplength=390).pack(anchor="w", pady=(10, 3))
         self.command_box = tk.Text(left, width=1, height=3, wrap="char", font=("Consolas", 9))
         self.command_box.pack(fill="x")
         ttk.Button(left, text="复制 WSL 规划命令（不会自动执行）", command=self.copy_command).pack(fill="x", pady=4)
-        self.submit_button = ttk.Button(left, text="调用 API 规划当前指令（不执行导航）", command=lambda: self.guarded(self.api.start))
+        self.submit_button = ttk.Button(left, text="运行当前任务（默认 V4 本地试跑）", command=lambda: self.guarded(self.api.start))
         self.submit_button.pack(fill="x")
+        self.v4_hint = tk.StringVar()
+        ttk.Label(left, textvariable=self.v4_hint, wraplength=390, foreground="#475569").pack(
+            anchor="w", pady=(3, 0))
         ttk.Label(left, textvariable=self.worker_state).pack(anchor="w", pady=3)
         ttk.Label(right, text="场景图 XY 投影（米）· 方框表示物体，不表示净空", wraplength=600).pack(anchor="w")
         self.canvas = tk.Canvas(right, bg="white", highlightthickness=0, height=380)
@@ -161,7 +183,7 @@ class Console:
         ttk.Label(frame, textvariable=self.connection).pack(anchor="w")
         ttk.Separator(frame).pack(fill="x", pady=16)
         entry("WSL 规划 Python", self.python)
-        ttk.Label(frame, text="推荐在 API 页输入密钥并点击规划：窗口会按你的点击启动 WSL，密钥不落盘。\n以下手动命令/队列为备用模式；不要重复提交同一任务。窗口不会启动狗上节点。", justify="left").pack(anchor="w", pady=9)
+        ttk.Label(frame, text="默认 V4 本地无需密钥。付费模式在规划页显式选择 WSL Qwen；密钥不落盘。\n以下手动命令/队列仅用于 legacy 旧模式，不能重复提交 V4。窗口不会启动狗上节点。", justify="left").pack(anchor="w", pady=9)
         ttk.Button(frame, text="复制规划后端启动命令（在 WSL 只启动一次）", command=self.copy_worker).pack(anchor="w")
         ttk.Button(frame, text="备用：提交已准备任务给手动启动的 WSL 后端", command=self.submit).pack(anchor="w", pady=4)
         ttk.Separator(frame).pack(fill="x", pady=12)
@@ -193,13 +215,19 @@ class Console:
             messagebox.showerror("检查输入或文件", str(exc), parent=self.root)
 
     def load_scene(self, path):
-        if hasattr(self, "api") and self.api.busy:
-            raise ValueError("API 规划期间不能切换场景。")
+        if (hasattr(self, "api") and self.api.busy
+                and self.api.running_execution != "simulated"):
+            raise ValueError("现场逐节点任务或旧 API 运行期间不能切换场景。")
         if hasattr(self, "controls") and self.controls.active:
             raise ValueError("活动导航期间不能切换场景。")
         scene = backend.load_scene(path)
         self.loaded_plan_path, self.loaded_plan_hash = None, None
         self.scene = scene
+        if hasattr(self, "api"):
+            self.api.manual_node = None
+            self.api.single_scope.set(False)
+            self.api.overlay.set("")
+            self.api.start_region.set("")
         self.controls.reset_for_plan(keep_start=False)
         self.session, self.plan_seen, self.summary_seen, self.tail = None, None, None, None
         self.frame_confirmed.set(False)
@@ -254,6 +282,8 @@ class Console:
         self.guarded(run)
 
     def prepare(self):
+        if self.api.engine.get() == "V4":
+            return self.guarded(self.api.start)
         def run():
             if self.api.busy:
                 raise ValueError("API 规划正在运行，不重复准备或提交任务。")
@@ -275,6 +305,9 @@ class Console:
         self.guarded(run)
 
     def copy_command(self):
+        if self.session and (self.session / "v4_job.json").exists():
+            self.status.set("V4 已由窗口后台负责，不提供重复提交旧队列的命令。")
+            return
         value = self.command_box.get("1.0", "end").strip()
         if value:
             self.root.clipboard_clear()
@@ -291,6 +324,8 @@ class Console:
 
     def submit(self):
         def run():
+            if self.session and (self.session / "v4_job.json").exists():
+                raise ValueError("V4 任务由逐节点循环拥有，不能送入旧规划队列。")
             if self.api.busy or (self.session and (self.session / "api_launch.json").exists()):
                 raise ValueError("本任务已从 API 入口启动，不再提交备用队列。")
             if self.session is None:
@@ -371,13 +406,17 @@ class Console:
 
     def poll(self):
         try:
+            from .v4_controls import scope_summary
+            self.v4_hint.set(
+                f"V4 · 规划 {self.api.v4_backend.get()} · 执行 {self.api.v4_execution.get()} · "
+                + scope_summary(self.api) if self.api.engine.get() == "V4" else "引擎：legacy 旧模式")
             worker = backend.worker_status()
             self.worker_state.set("API 规划：运行中" if self.api.busy else "备用队列后端：" + ("在线 / " + worker["status"] if worker else "未连接（不影响 API 按钮启动）"))
             while not self.events.empty():
                 text = self.events.get_nowait()
                 self.connection.set(text)
                 self.log(text)
-            if self.session:
+            if self.session and not (self.session / "v4_job.json").exists():
                 for log_path in (self.session / "worker.console.log", self.session / "planning/alignment.console.log"):
                     if log_path.exists():
                         offset = self.log_offsets.get(log_path, 0)
@@ -502,8 +541,15 @@ class Console:
             return
         if self.controls.active and not messagebox.askyesno("关闭不是急停", "导航仍活动或状态未知。关闭窗口会尝试取消但不保证停止；请使用现场遥控器。确定关闭？"):
             return
+        if self.g1_panel.ctl.trip is not None and not messagebox.askyesno(
+                "关闭不是急停", "619 G1 数值目标仍在等待终态。关闭会请求取消但不保证停止；"
+                "共享在途锁将保留到现场核对。确定关闭？"):
+            return
+        self.api.abandon_node()
         if self.controls.client:
             self.controls.client.close()
+        if self.g1_panel.ctl.client:
+            self.g1_panel.ctl.client.close()
         try:
             self.navigation_view.close()
         except Exception as exc:
@@ -515,11 +561,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scene", type=Path, default=backend.DEFAULT_SCENE)
     parser.add_argument("--smoke-test", action="store_true", help="Open, lay out, assert disabled motion, then close; no network")
+    parser.add_argument("--g1-619", action="store_true",
+                        help="Open with the 619 G1 numeric-goal tab selected; no connection or send")
     args = parser.parse_args(argv)
     configure_dpi()
     root = tk.Tk()
     try:
-        app = Console(root, args.scene)
+        app = Console(root, args.scene, open_g1_619=args.g1_619)
     except Exception as exc:
         if args.smoke_test:
             root.destroy()
@@ -533,6 +581,8 @@ def main(argv=None):
         assert len(app.objects.get_children()) == len(app.scene["nodes"])
         assert app.session is None and app.tail is None
         assert app.submit_button.winfo_rooty() + app.submit_button.winfo_height() < root.winfo_rooty() + root.winfo_height()
+        assert (app.tabs.select() == str(app.g1_panel)) is args.g1_619
+        assert app.g1_panel.ctl.client is None and app.g1_panel.send_button.instate(["disabled"])
         root.after(100, root.destroy)
     root.mainloop()
     return 0

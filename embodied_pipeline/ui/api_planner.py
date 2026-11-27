@@ -29,19 +29,34 @@ def validate_api(model, base_url, key):
         raise ValueError("Enter a nonempty API key without whitespace; do not save it in task JSON")
 
 
-def launch_command(planning_python, distro=""):
+BOOTSTRAP = ("import os,sys; os.chdir(sys.argv[1]); sys.path.insert(0,sys.argv[1]); "
+             "from embodied_pipeline.ui.api_planner import main; raise SystemExit(main(['--stdin-config']))")
+
+
+def launch_command(planning_python, distro="", platform=None):
+    """Windows GUI: wsl.exe --exec <WSL python>. Linux/WSL GUI (e.g. a sourced ROS 2
+    shell): the same stdin-config child via a native interpreter, never wsl.exe."""
+    platform = sys.platform if platform is None else platform
+    if platform.startswith("linux"):
+        if distro:
+            raise ValueError("WSL distribution applies only to the Windows launcher; leave it empty")
+        # Explicit Linux interpreter if configured and present, else this GUI's own Python.
+        python = (planning_python or "").strip()
+        if not python or not os.path.isfile(python):
+            python = sys.executable
+        if not python.startswith("/"):
+            raise ValueError("Use an absolute Linux Python path")
+        return [python, "-B", "-c", BOOTSTRAP, str(ROOT)]
     python = wsl_path(planning_python)
     if not python.startswith("/"):
         raise ValueError("Use an absolute WSL Python path")
     # No shell; all paths are separate argv items, including paths with spaces.
-    bootstrap = ("import os,sys; os.chdir(sys.argv[1]); sys.path.insert(0,sys.argv[1]); "
-                 "from embodied_pipeline.ui.api_planner import main; raise SystemExit(main(['--stdin-config']))")
     prefix = ["wsl.exe"]
     if distro:
         if distro.startswith("-") or any(c in distro for c in "\r\n\x00"):
             raise ValueError("Invalid WSL distribution name")
         prefix += ["--distribution", distro]
-    return prefix + ["--exec", python, "-B", "-c", bootstrap, wsl_path(ROOT)]
+    return prefix + ["--exec", python, "-B", "-c", BOOTSTRAP, wsl_path(ROOT)]
 
 
 def config_for(folder, model, base_url, api_key, embedding_python, embedding_model):
@@ -54,7 +69,9 @@ def config_for(folder, model, base_url, api_key, embedding_python, embedding_mod
 
 
 def public_config(config):
-    return {k: config[k] for k in ("schema_version", "model", "base_url", "job", "embedding_python", "embedding_model")}
+    return {k: config[k] for k in ("schema_version", "model", "base_url", "job",
+                                   "embedding_python", "embedding_model", "runner",
+                                   "v4_job_sha256") if k in config}
 
 
 def launch_wsl(command, config):
@@ -80,6 +97,12 @@ def run_config(config):
         raise ValueError("Invalid API planning configuration")
     validate_api(config["model"], config["base_url"], config["api_key"])
     folder = validate_job(config["job"])
+    if config.get("runner") == "field_v4":
+        if config.get("v4_job_sha256") != sha(folder / "v4_job.json"):
+            raise ValueError("V4 job hash mismatch")
+        return run_v4_config(config, folder)
+    if (folder / "v4_job.json").exists():
+        raise ValueError("V4 jobs cannot run through the legacy pipeline")
     claim_folder(folder)
     key = config["api_key"]
     result = {"status": "planning_process_failed", "robot_executed": False}
@@ -112,6 +135,28 @@ def run_config(config):
         # Keep reservation and original outputs. No automatic retry after any failure.
         write(folder / "api_result.json", result)
     return code
+
+
+def run_v4_config(config, folder):
+    """Same stdin secret channel; one V4 loop owns the native/WSL disk rendezvous."""
+    from . import v4_field_runner
+    claim_folder(folder)
+    previous = os.environ.get("DASHSCOPE_API_KEY")
+    try:
+        os.environ["DASHSCOPE_API_KEY"] = config["api_key"]
+        model = v4_field_runner.FieldModelBackend(
+            folder / "v4", model=config["model"], base_url=config["base_url"],
+            max_requests=80, scope_basis=read(folder / "v4_job.json")["scope_basis"])
+        report = v4_field_runner.run(folder, model_backend=model, claim=False)
+        code = 0 if report["task_status"] == "completed" else 3
+        write(folder / "api_result.json", {"exit_code": code, "runner": "field_v4",
+                                           "automatic_robot_dispatch": False})
+        return code
+    finally:
+        if previous is None:
+            os.environ.pop("DASHSCOPE_API_KEY", None)
+        else:
+            os.environ["DASHSCOPE_API_KEY"] = previous
 
 
 def main(argv=None):

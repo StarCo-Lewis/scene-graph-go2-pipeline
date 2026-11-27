@@ -6,11 +6,25 @@ import uuid
 from .tcp_protocol import PROTOCOL, MAX_LINE, FIELD_LIMITS, encode, decode, validate_goal
 
 
+def terminal_identity_problem(row, request_id, frame):
+    """Arrival needs its requested frame; non-spatial rejections may omit it."""
+    kind = row.get("type")
+    if kind not in ("result", "goal_rejected", "dispatch_rejected"):
+        return None
+    if not request_id or row.get("request_id") != request_id:
+        return "terminal_request_mismatch"
+    actual = row.get("coordinate_frame")
+    if (kind == "result" or actual is not None) and (not frame or actual != frame):
+        return "terminal_coordinate_frame_mismatch"
+    return None
+
+
 class NavigationClient:
     def __init__(self, callback):
         self.callback, self.sock, self.status = callback, None, None
         self.lock = threading.Lock()
         self.active, self.last_received, self.closed = None, 0, threading.Event()
+        self.active_frame = None
     def connect(self, host, port, token):
         if self.sock is not None:
             raise ValueError("Client already connected")
@@ -59,6 +73,7 @@ class NavigationClient:
         if self.status.get("coordinate_frame") != packet["coordinate_frame"]:
             raise ValueError("Bridge and request scene frames do not match")
         self.active = packet["request_id"]  # Reserve before send, including an uncertain partial send.
+        self.active_frame = packet["coordinate_frame"]
         try:
             self.send(packet)
         except Exception:
@@ -96,8 +111,16 @@ class NavigationClient:
                         raise ValueError("Invalid goal rejection")
                     if kind == "dispatch_rejected" and payload.get("not_sent_to_ros") is not True:
                         raise ValueError("Invalid dispatch rejection")
+                    problem = terminal_identity_problem(
+                        row, self.active, self.active_frame or
+                        (self.status or {}).get("coordinate_frame"))
+                    if problem:
+                        self.callback({"type": "ignored_terminal", "request_id": self.active,
+                                       "data": {"reason": problem, "received": row}})
+                        continue
                     if kind in ("result", "goal_rejected", "dispatch_rejected"):
                         self.active = None
+                        self.active_frame = None
                     self.callback(row)
                 if len(buffer) > MAX_LINE:
                     raise ValueError("Oversized bridge frame")
