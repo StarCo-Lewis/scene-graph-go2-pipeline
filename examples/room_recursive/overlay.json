@@ -1,0 +1,10 @@
+{
+  "coordinate_frame": "synthetic_frame",
+  "length_unit": "m",
+  "regions": [{"region_id": "hall"}, {"region_id": "lab"}],
+  "connections": [{"portal_id": "hall_lab", "regions": ["hall", "lab"], "door_state": "open"}],
+  "object_region_index": [
+    {"object_id": 10, "status": "assigned", "region_id": "hall"},
+    {"object_id": 12, "status": "assigned", "region_id": "lab"}
+  ]
+}

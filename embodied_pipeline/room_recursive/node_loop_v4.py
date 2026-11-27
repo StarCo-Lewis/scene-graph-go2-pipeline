@@ -227,7 +227,8 @@ def plan_node(segment, scene, backend, catalogue, directory):
 
 
 def run_task(task, scene, backend, library, start_region, out_dir, executor, observer,
-             verifier=None, dispatch_registry=None, max_polls=10):
+             verifier=None, dispatch_registry=None, max_polls=10, *,
+             placement_bindings=None, verify_placement=None):
     """Fresh-run API. Adapters are synchronous and must enforce their own timeouts.
 
     Execution mode simulated/replay is offline. Injected adapters are trusted code;
@@ -260,10 +261,16 @@ def run_task(task, scene, backend, library, start_region, out_dir, executor, obs
             raise v3.SegmentStop("input", "start_region_not_in_overlay")
         skeleton = task_skeleton(task, start_region)
         visits = skeleton["skeleton"]["visits"]
+        placements = placement_bindings or {}
+        if placements and (not callable(verify_placement) or
+                           placements.keys() - {v["visit_event_id"] for v in visits}):
+            raise v3.SegmentStop("input", "invalid_placement_visit_or_verifier")
         intents = v3.normalise_intents(task.get("local_intents"), visits, regions)
-        write_new(root / "input.json", {"task": task, "scene_sha256": scene_hash,
-                                       "library_sha256": v3.sha256_json(library),
-                                       "start_region": start_region})
+        inputs = {"task": task, "scene_sha256": scene_hash,
+                  "library_sha256": v3.sha256_json(library), "start_region": start_region}
+        if placements:
+            inputs["placement_bindings"] = placements
+        write_new(root / "input.json", inputs)
         for visit in visits:
             directory = None
             prior = memory["referents"].get(visit["first_visit_event_id"])
@@ -282,6 +289,9 @@ def run_task(task, scene, backend, library, start_region, out_dir, executor, obs
                 raise v3.SegmentStop("global_binding", resolution["stop_reason"],
                                      resolution.get("detail"), resolution.get("question"))
             target, target_room = resolution["object_id"], resolution["region_id"]
+            placement = placements.get(visit["visit_event_id"])
+            if placement is not None and placement["target_object_id"] != target:
+                raise v3.SegmentStop("global_binding", "placement_visit_target_mismatch")
             if prior and (prior["object_id"], prior["region_id"]) != (target, target_room):
                 raise v3.SegmentStop("global_binding", "revisit_referent_drift")
             seen_rooms = set()
@@ -407,7 +417,8 @@ def run_task(task, scene, backend, library, start_region, out_dir, executor, obs
                                "object_id": target, "region_id": target_room}
                     updated["referents"].setdefault(
                         visit["first_visit_event_id"] or visit["visit_event_id"], binding)
-                    updated["completed_visits"].append(binding)
+                    if placement is None:
+                        updated["completed_visits"].append(binding)
                 commit_memory(root, updated)
                 memory = updated
                 completed.append({"node_id": node_id, "command_id": command["command_id"],
@@ -418,6 +429,27 @@ def run_task(task, scene, backend, library, start_region, out_dir, executor, obs
                                                     "commit_kind": "verified_success",
                                                     "node_id": node_id})
                 if segment["kind"] == "terminal":
+                    if placement is not None:
+                        # Arrival remains a verified node even if the separate place action failed.
+                        try:
+                            result = verify_placement(copy.deepcopy(command), copy.deepcopy(placement))
+                            if result["conclusion"] not in ("success", "failure", "uncertain"):
+                                raise ValueError("unsupported placement verdict")
+                            json.dumps(result, allow_nan=False)
+                        except Exception as exc:
+                            result = {"conclusion": "uncertain", "reason": type(exc).__name__ + ": " + str(exc)}
+                        entry = {"visit_event_id": visit["visit_event_id"], "arrival_node_id": node_id,
+                                 "arrival_command_id": command["command_id"], "predicate": "inside",
+                                 "binding": placement, "result": result}
+                        write_new(directory / "placement_verdict.json", entry)
+                        updated = copy.deepcopy(memory)
+                        updated.setdefault("placement_checks", []).append(entry)
+                        if result["conclusion"] == "success":
+                            updated["completed_visits"].append(binding)
+                        commit_memory(root, updated, commit_kind="placement_check")
+                        memory = updated
+                        if result["conclusion"] != "success":
+                            raise v3.SegmentStop("placement_verification", result["conclusion"], entry)
                     break
     except v3.SegmentStop as exc:
         stop = exc.document()
@@ -454,5 +486,11 @@ def run_task(task, scene, backend, library, start_region, out_dir, executor, obs
         "scope": "symbolic/test evidence; no built-in real navigation dispatch",
         "no_resume_or_automatic_retry": True,
     }
+    if placement_bindings:
+        document["execution_report"]["placement_checks"] = [
+            {"visit_event_id": check["visit_event_id"], "arrival_node_id": check["arrival_node_id"],
+             "conclusion": check["result"]["conclusion"],
+             "verdict_file": "nodes/" + check["arrival_node_id"] + "/placement_verdict.json"}
+            for check in memory.get("placement_checks", ())]
     write_new(root / "engineering_plan.json", document)
     return document

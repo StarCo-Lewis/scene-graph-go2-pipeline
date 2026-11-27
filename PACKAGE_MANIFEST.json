@@ -1,7 +1,7 @@
 {
-  "version": "2026-11-27-619-livebev-field-client",
+  "version": "2026-11-27-room-recursive-v4-native-placement",
   "kind": "github_source_snapshot",
-  "base_commit": "8097d5f076dd5d3b87756d3716ebeca836f13e5c",
+  "base_commit": "c3bd4c2fc2a286a9548a93b333956bb743beef87",
   "files": [
     {
       "path": ".gitattributes",
@@ -15,13 +15,13 @@
     },
     {
       "path": "README.md",
-      "bytes": 12838,
-      "sha256": "67ebc75d3843201ed11720135161c5bacc2b3d185564c8fe85b72afbd69fad4f"
+      "bytes": 13036,
+      "sha256": "13ea9ac460e187daa748a88c072cf3d7328fc4c7093e14d196079c4edf2e1196"
     },
     {
       "path": "RELEASE_VERSION.txt",
-      "bytes": 36,
-      "sha256": "ede870609e29f248096bc7286a85df1d53a15b365750a7978bbf03f4341f0514"
+      "bytes": 46,
+      "sha256": "83d44ec39b964482b49a8a9f8ba7d3cfe80933397e59412d2cba131d44268ae1"
     },
     {
       "path": "catalogues/skill_catalogue_v0_3_2.release.json",
@@ -605,8 +605,13 @@
     },
     {
       "path": "embodied_pipeline/room_recursive/node_loop_v4.py",
-      "bytes": 26226,
-      "sha256": "75cb5ce78e02094c4b2c67adae4150c971b45535b3c4065f31ac7694c80bd13a"
+      "bytes": 28892,
+      "sha256": "9cc63e988b73d33ad9d5e7de771159fec518538bb3a3a4794f20a2ce84b06018"
+    },
+    {
+      "path": "embodied_pipeline/room_recursive/placement_v4.py",
+      "bytes": 3786,
+      "sha256": "400250dc2b88e78e85640a9e6826b9dc283951b383191764f285bfb35b0633d2"
     },
     {
       "path": "embodied_pipeline/room_recursive/room_plan.py",
@@ -814,6 +819,21 @@
       "sha256": "ec1b0183a860c3765091a086f8b4a740724b85147ab3f4557df44dab7ccea561"
     },
     {
+      "path": "embodied_pipeline/tests/test_room_recursive_nodes_v4_offline.py",
+      "bytes": 30741,
+      "sha256": "1108ee4a3c4a38b0e0be5d4d4cb2d75fb6478ce146bf6bc68994c19e603858b3"
+    },
+    {
+      "path": "embodied_pipeline/tests/test_room_recursive_placement.py",
+      "bytes": 4502,
+      "sha256": "e7b7b6855e53b01ffc85e7a5d5c9bd1e04ea2754ad5d83398cfc3f908c0a694b"
+    },
+    {
+      "path": "embodied_pipeline/tests/test_room_recursive_segments_v3_offline.py",
+      "bytes": 34064,
+      "sha256": "6cb0626fea027f674aedf7ddf282158a227443666cd3426ae5b217af3e74f9b2"
+    },
+    {
       "path": "embodied_pipeline/tests/test_ros2_client.py",
       "bytes": 6464,
       "sha256": "2f8678112ed46c4eb16e842e8da8da146df123772cb63740fdc74debe2be4a11"
@@ -972,6 +992,26 @@
       "path": "embodied_pipeline/validation/process_constraints.py",
       "bytes": 3659,
       "sha256": "ce2b8e69365996b77386c1532b0ed6951eeee19ecadd6090bd45f8998ab62570"
+    },
+    {
+      "path": "examples/room_recursive/native_619_demo.py",
+      "bytes": 6356,
+      "sha256": "8307408d974ed1546169f8677c6d5570d0d713a9f57718ead4094bd2cd62c1dd"
+    },
+    {
+      "path": "examples/room_recursive/overlay.json",
+      "bytes": 384,
+      "sha256": "f272b90637d36e0ab2a980396e03e0f4e40a94de22b56b8203ebe4d9c7839848"
+    },
+    {
+      "path": "examples/room_recursive/scene_graph.json",
+      "bytes": 281,
+      "sha256": "49c900ef4f2167d0cc227ebfd2f1abba14df140bcf26a6bfb1d505542922b364"
+    },
+    {
+      "path": "examples/room_recursive/scene_graph_edges.json",
+      "bytes": 3,
+      "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
     },
     {
       "path": "examples/synthetic_scene/scene_graph.json",
@@ -2284,6 +2324,16 @@
       "sha256": "c0919c3d8b7e56660e9e486dcc5d8fa8c5a66ff125ff7b31573dba4adc6cdd83"
     },
     {
+      "path": "tools/room_recursive_nodes_v4.md",
+      "bytes": 15784,
+      "sha256": "6121a60545cd422e909981c699759cb5ea76a4e2ad733a08fe5a7d2da3335def"
+    },
+    {
+      "path": "tools/room_recursive_nodes_v4.py",
+      "bytes": 5981,
+      "sha256": "08f3db6a95d451b94c45be6a6de73363f182675ef9c693ba8126395e39524cce"
+    },
+    {
       "path": "tools/room_recursive_segments_v3.py",
       "bytes": 8279,
       "sha256": "440e63422cfd7be8868f1f278c3a73d2f6ff6f1c3ed3e3801ff729f7b7a5ead3"
@@ -2320,9 +2370,11 @@
     }
   ],
   "validation": {
-    "clean_checkout_ui_smoke": true,
-    "public_offline_tests": 31,
-    "isolated_offline_tests_with_site_inputs": 71,
-    "navigation_field_evidence": "docs/field_619_20261127/result.json"
+    "room_recursive_and_field_tests": 104,
+    "native_placement_and_boundary_tests": 6,
+    "native_619_checkout": "8ec3816",
+    "scene200_navigation": "simulated; office to workbench, two verified nodes",
+    "navigation_field_evidence": "docs/field_619_20261127/result.json",
+    "physical_placement_tested": false
   }
 }

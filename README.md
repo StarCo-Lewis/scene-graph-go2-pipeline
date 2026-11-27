@@ -2,6 +2,9 @@
 
 ## November 27 field client
 
+The [room-recursive V4 guide](tools/room_recursive_nodes_v4.md) includes the standalone planner,
+an offline two-room example and a native HumanoidAgent integration for post-placement verification.
+
 The [619 G1 field report and quick start](docs/field_619_20261127/README.md) cover the room-recursive V4 client, LiveBEV localization and one operator-approved navigation run. The sections below describe the earlier GO2 release.
 
 
